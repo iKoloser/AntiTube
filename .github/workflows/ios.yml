@@ -70,6 +70,24 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $GITHUB_RUN_NUMBER" "$plist" || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $GITHUB_RUN_NUMBER" "$plist"
           plutil -p "$plist"
 
+      # El script de Xcode de Tauri («Build Rust Code») solo funciona con `tauri ios build`
+      # en marcha, y ese comando exige firma. Así que compilamos la librería de Rust aquí
+      # y dejamos el paso de Xcode en blanco.
+      - name: Compilar Rust para iPhone
+        working-directory: ios/src-tauri
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+        run: |
+          export SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
+          cargo build --release --lib --target aarch64-apple-ios --features tauri/custom-protocol
+          mkdir -p gen/apple/Externals/arm64/release
+          cp target/aarch64-apple-ios/release/libantitube_ios_lib.a gen/apple/Externals/arm64/release/libapp.a
+          ls -la gen/apple/Externals/arm64/release
+          pbx="$(ls -d gen/apple/*.xcodeproj | head -1)/project.pbxproj"
+          grep -n "xcode-script" "$pbx"
+          sed -i '' -E 's/shellScript = ".*xcode-script[^;]*;/shellScript = "echo Rust ya compilado por el workflow";/' "$pbx"
+          ! grep -q "xcode-script" "$pbx"
+
       # Archivo sin firmar: AltStore / Sideloadly lo firman con tu Apple ID al instalarlo.
       - name: Compilar (sin firmar)
         working-directory: ios/src-tauri/gen/apple
@@ -85,6 +103,7 @@ jobs:
             -destination "generic/platform=iOS" \
             -archivePath "$RUNNER_TEMP/AntiTube.xcarchive" \
             ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
