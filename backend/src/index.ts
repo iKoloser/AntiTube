@@ -12,6 +12,7 @@ import { createAppUpdateRouter } from "./appUpdate.js";
 import { createJobsRouter, rebalanceQueue } from "./jobs.js";
 import { createLibraryRouter } from "./library.js";
 import { createMediaRouter } from "./media.js";
+import { initRemote } from "./remote.js";
 import { warmupStreaming } from "./direct.js";
 import { defaultDownloadDirectory, downloadDirectory, loadSettings, maxConcurrentDownloads, setDownloadDirectory, setMaxConcurrentDownloads } from "./settings.js";
 import { addToHistory, listHistory, removeFromHistory } from "./shazamHistory.js";
@@ -456,7 +457,7 @@ if (desktopMode) {
   void detectTools().then(() => autoUpdateTools());
   // Sesión de YouTube y SoundCloud abierta desde el principio: la primera canción no espera.
   warmupStreaming();
-  void loadSettings().finally(() => {
+  void loadSettings().then(() => initRemote(app)).catch(() => undefined).finally(() => {
     // Restos de descargas interrumpidas al cerrar la app.
     void rm(path.join(downloadDirectory(), ".antitube-temp"), { recursive: true, force: true }).catch(() => undefined);
     app.listen(port, "127.0.0.1", () => {

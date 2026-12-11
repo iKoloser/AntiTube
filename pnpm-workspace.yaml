@@ -2,5 +2,6 @@ packages:
   - frontend
   - backend
   - desktop
+  - ios
 onlyBuiltDependencies:
   - esbuild

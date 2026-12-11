@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "default",
+  "description": "La interfaz habla con el motor del PC por HTTP; solo necesita abrir enlaces externos.",
+  "windows": ["main"],
+  "permissions": ["core:default", "opener:default"]
+}

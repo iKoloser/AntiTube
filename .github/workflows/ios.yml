@@ -1,0 +1,148 @@
+name: iPhone (IPA)
+
+on:
+  push:
+    branches: [ios, claude/project-thread-rs8j2r]
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Elegir Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          xcodebuild -version
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ios/src-tauri
+
+      - name: Instalar dependencias
+        run: pnpm install --frozen-lockfile
+
+      - name: Exportar la interfaz
+        run: pnpm --filter @antitube/frontend build
+        env:
+          NEXT_PUBLIC_ANTITUBE_DESKTOP: "1"
+          NEXT_TELEMETRY_DISABLED: "1"
+
+      # gen/apple no está en git: se genera en cada build con la versión de Tauri del lockfile.
+      - name: Generar el proyecto de Xcode
+        working-directory: ios
+        run: |
+          pnpm tauri ios init --ci
+          pnpm tauri icon ../desktop/app-icon.png
+        env:
+          CI: "true"
+
+      - name: Ajustar Info.plist
+        working-directory: ios/src-tauri
+        run: |
+          plist="$(ls -d gen/apple/*_iOS/Info.plist | head -1)"
+          echo "Info.plist: $plist"
+          # Mezcla Info.ios.plist (red local, micrófono, audio en segundo plano) en el Info.plist generado.
+          /usr/libexec/PlistBuddy -x -c "Merge Info.ios.plist" "$plist" || true
+          for key in NSAppTransportSecurity NSLocalNetworkUsageDescription NSMicrophoneUsageDescription UIBackgroundModes; do
+            /usr/libexec/PlistBuddy -c "Print :$key" "$plist" > /dev/null || { echo "Falta $key en $plist"; exit 1; }
+          done
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $GITHUB_RUN_NUMBER" "$plist" || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $GITHUB_RUN_NUMBER" "$plist"
+          plutil -p "$plist"
+
+      # Archivo sin firmar: AltStore / Sideloadly lo firman con tu Apple ID al instalarlo.
+      - name: Compilar (sin firmar)
+        working-directory: ios/src-tauri/gen/apple
+        run: |
+          project="$(ls -d *.xcodeproj | head -1)"
+          scheme="$(xcodebuild -list -json -project "$project" | python3 -c 'import json,sys; s=json.load(sys.stdin)["project"]["schemes"]; print(next(x for x in s if x.endswith("_iOS")))')"
+          echo "Proyecto: $project · esquema: $scheme"
+          xcodebuild archive \
+            -project "$project" \
+            -scheme "$scheme" \
+            -configuration release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/AntiTube.xcarchive" \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Empaquetar el .ipa
+        id: ipa
+        run: |
+          version="$(node -p "require('./ios/src-tauri/tauri.conf.json').version")"
+          app="$(ls -d "$RUNNER_TEMP"/AntiTube.xcarchive/Products/Applications/*.app | head -1)"
+          echo "App: $app"
+          ls -la "$app" | head -30
+          test -f "$app/Info.plist"
+          work="$RUNNER_TEMP/ipa"
+          mkdir -p "$work/Payload"
+          cp -R "$app" "$work/Payload/"
+          name="AntiTube_${version}_iOS-sin-firmar.ipa"
+          (cd "$work" && zip -qry "$GITHUB_WORKSPACE/$name" Payload)
+          ls -la "$GITHUB_WORKSPACE/$name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Subir .ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: AntiTube-iOS-ipa
+          path: ${{ steps.ipa.outputs.name }}
+          if-no-files-found: error
+
+      - name: Preparar notas
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: |
+          {
+            echo "## AntiTube para iPhone"
+            echo
+            echo "El .ipa **no está firmado**: instálalo con AltStore o Sideloadly, que lo firman con tu Apple ID."
+            echo
+            echo "1. Instala \`${{ steps.ipa.outputs.name }}\` con Sideloadly (PC con iTunes) o AltStore."
+            echo "2. En el iPhone: Ajustes › General › VPN y gestión de dispositivos › confía en tu Apple ID."
+            echo "3. En AntiTube del PC (versión con «Conectar el iPhone»): Ajustes › Conectar el iPhone › activa la opción."
+            echo "4. Abre AntiTube en el iPhone y escribe la dirección y el PIN que salen en el PC. Los dos deben estar en la misma Wi-Fi."
+            echo
+            echo "Con un Apple ID gratuito la app caduca a los 7 días: AltStore la renueva sola; con Sideloadly, vuelve a instalarla."
+            echo
+            echo "## Cambios"
+            echo
+            git log -1 --format=%B | grep -v -e '^Co-Authored-By:' -e '^Claude-Session:' | sed '/^$/N;/^\n$/D'
+          } > ios-notes.md
+
+      # Release aparte (ios-v<versión>): la app de escritorio solo mira las desktop-v*.
+      - name: Publicar release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ios-v${{ steps.ipa.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: AntiTube iPhone v${{ steps.ipa.outputs.version }}
+          files: ${{ steps.ipa.outputs.name }}
+          prerelease: true
+          make_latest: false
+          body_path: ios-notes.md
