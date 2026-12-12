@@ -307,14 +307,23 @@ async function soundcloudDirect(url: string): Promise<Direct> {
   const track = await soundcloudResolve(url);
   if (track.kind !== "track") throw new Error("Ese enlace de SoundCloud no es una canción.");
   const options = (track.media?.transcodings ?? []).filter((item) => item.url && !item.snipped && !/opus|ogg/.test(item.format?.mime_type ?? "")).sort((a, b) => scRank(b) - scRank(a));
+  let skipped = 0;
   for (const chosen of options) {
     try {
       const stream = await soundcloudApi<{ url?: string }>(`${chosen.url}${track.track_authorization ? `?track_authorization=${track.track_authorization}` : ""}`);
       if (!stream.url) continue;
+      // Un archivo progresivo mucho más pequeño de lo que dura la canción es un trozo
+      // (vista previa de Go+ o MP4 cortado): se prueba la siguiente versión.
+      const seconds = scDuration(track);
+      if (chosen.format?.protocol === "progressive" && seconds) {
+        const head = await nativeFetch(stream.url, { method: "HEAD", headers: { "User-Agent": browserAgent } }).catch(() => null);
+        const length = Number(head?.headers.get("content-length") ?? 0);
+        if (length > 0 && length < seconds * 4000) { skipped += 1; continue; }
+      }
       return { url: stream.url, headers: [], mime: chosen.format?.mime_type ?? null, bitrate: null, duration: scDuration(track), title: track.title ?? null, artist: track.user?.username ?? null, thumbnail: scArtwork(track), hls: chosen.format?.protocol === "hls", key: `sc-${track.id ?? hash(url)}-${chosen.preset ?? "x"}` };
     } catch { /* siguiente versión */ }
   }
-  throw new Error("SoundCloud no dio ninguna versión reproducible.");
+  throw new Error(skipped > 0 || options.length === 0 ? "SoundCloud solo deja escuchar un trozo de esta canción (es de SoundCloud Go+)." : "SoundCloud no dio ninguna versión reproducible.");
 }
 
 export async function soundcloudSearch(query: string, limit: number): Promise<SearchResult[]> {

@@ -54,7 +54,7 @@ enc() { python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1
 
 # Streaming: primeros bytes con rango y un salto al medio.
 playable=""
-for src in "$yt" "$sc" "$bc" "$au"; do
+for src in "$yt" "$bc" "$au" "$sc"; do
   [ -z "$src" ] && continue
   start=$(date +%s)
   code=$(curl -s -m 120 -o "$OUT/stream.bin" -w '%{http_code} %{content_type} %{size_download}' -H 'Range: bytes=0-65535' "$API/api/listen?url=$(enc "$src")")
