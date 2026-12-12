@@ -9,7 +9,7 @@
 
 import { coverPath, encodeId, paths, safeName, writeMeta, forgetCover } from "./library";
 import { invoke, listen } from "./native";
-import { metadata, resolveDirect, type Entry } from "./sources";
+import { hlsParts, metadata, resolveDirect, type Entry } from "./sources";
 
 type Format = "mp4" | "mp3" | "m4a" | "opus" | "flac";
 type Status = "queued" | "downloading" | "paused" | "completed" | "failed" | "cancelled";
@@ -59,10 +59,10 @@ function ensureListener(): Promise<void> {
   return listening;
 }
 
-async function nativeDownload(taskId: string, url: string, headers: Array<[string, string]>, dest: string, cacheKey: string | null, onProgress: (received: number, total: number | null) => void): Promise<void> {
+async function nativeDownload(taskId: string, url: string, headers: Array<[string, string]>, dest: string, cacheKey: string | null, onProgress: (received: number, total: number | null) => void, parts: string[] = []): Promise<void> {
   await ensureListener();
   const done = new Promise<void>((resolve, reject) => waiters.set(taskId, { onProgress, resolve, reject }));
-  await invoke("download_start", { request: { jobId: taskId, url, headers, dest, cacheKey } });
+  await invoke("download_start", { request: { jobId: taskId, url, headers, dest, cacheKey, parts } });
   return done;
 }
 
@@ -142,10 +142,11 @@ function speedText(bytesPerSecond: number): string {
 async function downloadOne(job: Job, entry: { url: string; title: string | null; artist: string | null; cover: string | null; duration: number | null }, item: Item, count: { done: number; total: number }): Promise<string | null> {
   const video = job.format === "mp4";
   const direct = await resolveDirect(entry.url, video ? "video" : "audio");
-  if (direct.hls) throw new Error("Esta canción solo se emite por streaming segmentado (HLS) y no se puede guardar en el iPhone.");
+  // HLS (SoundCloud): se bajan los trozos y se juntan en un solo archivo.
+  const hls = direct.hls ? await hlsParts(direct.url) : null;
   const title = direct.title ?? entry.title ?? "Sin título";
   const artist = direct.artist ?? entry.artist;
-  const extension = extensionFor(direct.mime, video);
+  const extension = hls ? (hls.fragmentedMp4 || /mp4|aac/.test(direct.mime ?? "") ? "m4a" : "mp3") : extensionFor(direct.mime, video);
   const filename = `${safeName(artist ? `${artist} - ${title}` : title)}.${extension}`;
   const relative = job.isPlaylist && job.playlistTitle ? `${safeName(job.playlistTitle)}/${filename}` : filename;
   const { documents } = await paths();
@@ -158,7 +159,7 @@ async function downloadOne(job: Job, entry: { url: string; title: string | null;
     return null;
   }
   const started = Date.now();
-  await nativeDownload(`${job.id}:${item.index}`, direct.url, direct.headers, dest, direct.key, (received, total) => {
+  await nativeDownload(`${job.id}:${item.index}`, direct.url, direct.headers, dest, hls ? null : direct.key, (received, total) => {
     item.percent = total ? Math.min(99, Math.round((received / total) * 100)) : item.percent;
     const elapsed = Math.max(0.5, (Date.now() - started) / 1000);
     const speed = received / elapsed;
@@ -169,7 +170,7 @@ async function downloadOne(job: Job, entry: { url: string; title: string | null;
       eta: total ? `${Math.max(0, Math.round((total - received) / Math.max(1, speed)))} s` : null,
       message: count.total > 1 ? `Descargando ${count.done + 1} de ${count.total}: ${title}` : `Descargando ${title}`
     };
-  });
+  }, hls?.parts ?? []);
   item.percent = 100;
   item.status = "done";
   await writeMeta(relative, { title, artist, album: job.isPlaylist ? job.playlistTitle : null, durationSeconds: direct.duration ? Math.round(direct.duration) : entry.duration, cover: direct.thumbnail ?? entry.cover, sourceUrl: entry.url, codec: extension === "m4a" ? "AAC" : extension.toUpperCase(), bitrateKbps: direct.bitrate ? Math.round(direct.bitrate / 1000) : null }).catch(() => undefined);

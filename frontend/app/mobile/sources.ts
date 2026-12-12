@@ -257,14 +257,39 @@ function scDuration(track: ScTrack): number | null {
 /**
  * Para iPhone: MP3 progresivo primero (un archivo entero, se guarda tal cual).
  * El AAC «progresivo» de SoundCloud a veces es solo el principio de un MP4
- * fragmentado (unos KB), así que va detrás; HLS, al final.
+ * fragmentado (unos KB), así que el HLS (que iOS reproduce y que aquí se
+ * descarga trozo a trozo) va antes que él.
  */
 function scRank(item: ScTranscoding): number {
   const mime = item.format?.mime_type ?? "";
   const progressive = item.format?.protocol === "progressive";
-  if (progressive && /mpeg/.test(mime)) return 3;
-  if (progressive) return 2;
-  return /mpeg/.test(mime) ? 1 : 0;
+  if (progressive && /mpeg/.test(mime)) return 4;
+  if (!progressive && /mp4|aac/.test(mime)) return 3;
+  if (!progressive && /mpeg/.test(mime)) return 2;
+  return progressive ? 1 : 0;
+}
+
+/** Trozos de una lista HLS (con su cabecera EXT-X-MAP si es MP4 fragmentado). */
+export async function hlsParts(url: string): Promise<{ parts: string[]; fragmentedMp4: boolean }> {
+  let playlistUrl = url;
+  let text = await getText(playlistUrl);
+  // Lista maestra: se elige la variante de más calidad.
+  if (/#EXT-X-STREAM-INF/.test(text)) {
+    const variants = [...text.matchAll(/#EXT-X-STREAM-INF:([^\n]*)\n([^\n#][^\n]*)/g)].map((match) => ({ bandwidth: Number(/BANDWIDTH=(\d+)/.exec(match[1])?.[1] ?? 0), uri: match[2].trim() }));
+    const best = variants.sort((a, b) => b.bandwidth - a.bandwidth)[0];
+    if (!best) throw new Error("Lista HLS vacía");
+    playlistUrl = new URL(best.uri, playlistUrl).toString();
+    text = await getText(playlistUrl);
+  }
+  const parts: string[] = [];
+  const map = /#EXT-X-MAP:URI="([^"]+)"/.exec(text);
+  if (map) parts.push(new URL(map[1], playlistUrl).toString());
+  for (const line of text.split("\n")) {
+    const value = line.trim();
+    if (value && !value.startsWith("#")) parts.push(new URL(value, playlistUrl).toString());
+  }
+  if (/#EXT-X-KEY:METHOD=(?!NONE)/.test(text)) throw new Error("Este audio está cifrado y no se puede guardar.");
+  return { parts, fragmentedMp4: Boolean(map) };
 }
 
 function isSoundCloud(url: string): boolean {

@@ -154,6 +154,44 @@ pub struct DownloadRequest {
     /// Si la canción ya está en la caché del streaming, se copia de ahí.
     #[serde(default)]
     cache_key: Option<String>,
+    /// Streaming segmentado (HLS): trozos que se bajan en orden y se juntan en un archivo.
+    #[serde(default)]
+    parts: Vec<String>,
+}
+
+/// Baja los trozos de un HLS uno tras otro y los junta (MP4 fragmentado o MP3).
+fn download_parts(parts: &[String], headers: &[(String, String)], dest: &Path, cancel: &AtomicBool, mut progress: impl FnMut(u64, Option<u64>)) -> Result<u64, String> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    let part = dest.with_extension("hls.part");
+    let mut file = File::create(&part).map_err(|error| error.to_string())?;
+    let mut received = 0u64;
+    let total = parts.len() as u64;
+    for (index, url) in parts.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            drop(file);
+            let _ = fs::remove_file(&part);
+            return Err("cancelada".into());
+        }
+        let response = call(request("GET", url, headers), None)?;
+        if response.status() >= 400 {
+            drop(file);
+            let _ = fs::remove_file(&part);
+            return Err(format!("un trozo respondió {}", response.status()));
+        }
+        let mut data = Vec::new();
+        response.into_reader().take(64 * 1024 * 1024).read_to_end(&mut data).map_err(|error| error.to_string())?;
+        file.write_all(&data).map_err(|error| error.to_string())?;
+        received += data.len() as u64;
+        // El total es aproximado: trozos hechos × tamaño medio.
+        let done = index as u64 + 1;
+        progress(received, Some(received * total / done));
+    }
+    file.flush().map_err(|error| error.to_string())?;
+    drop(file);
+    fs::rename(&part, dest).map_err(|error| error.to_string())?;
+    Ok(received)
 }
 
 #[derive(Serialize, Clone)]
@@ -180,6 +218,7 @@ pub fn download_start(app: AppHandle, request: DownloadRequest) -> Result<(), St
         let cached = request.cache_key.as_deref().and_then(|key| crate::server::cached_file(&app, key));
         let result = match cached {
             Some(source) => fs::copy(&source, &dest).map_err(|error| error.to_string()),
+            None if !request.parts.is_empty() => download_parts(&request.parts, &request.headers, &dest, &flag, |received, total| emit(received, total, false, None)),
             None => download_to(&request.url, &request.headers, &dest, Some(&flag), |received, total| emit(received, total, false, None)),
         };
         cancels().lock().unwrap().remove(&job_id);
