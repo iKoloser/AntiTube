@@ -81,6 +81,9 @@ importers:
       tailwindcss:
         specifier: ^4.3.5
         version: 4.3.5
+      youtubei.js:
+        specifier: 18.3.0
+        version: 18.3.0
     devDependencies:
       '@types/node':
         specifier: ^24.10.1

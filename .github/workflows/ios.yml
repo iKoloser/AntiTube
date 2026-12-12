@@ -33,7 +33,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
 
       - uses: swatinem/rust-cache@v2
         with:
@@ -62,9 +62,9 @@ jobs:
         run: |
           plist="$(ls -d gen/apple/*_iOS/Info.plist | head -1)"
           echo "Info.plist: $plist"
-          # Mezcla Info.ios.plist (red local, micrófono, audio en segundo plano) en el Info.plist generado.
+          # Mezcla Info.ios.plist (motor local, Archivos, micrófono, audio en segundo plano) en el Info.plist generado.
           /usr/libexec/PlistBuddy -x -c "Merge Info.ios.plist" "$plist" || true
-          for key in NSAppTransportSecurity NSLocalNetworkUsageDescription NSMicrophoneUsageDescription UIBackgroundModes; do
+          for key in NSAppTransportSecurity UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace NSMicrophoneUsageDescription UIBackgroundModes; do
             /usr/libexec/PlistBuddy -c "Print :$key" "$plist" > /dev/null || { echo "Falta $key en $plist"; exit 1; }
           done
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $GITHUB_RUN_NUMBER" "$plist" || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $GITHUB_RUN_NUMBER" "$plist"
@@ -133,18 +133,47 @@ jobs:
           path: ${{ steps.ipa.outputs.name }}
           if-no-files-found: error
 
+      # Prueba de verdad en el simulador: la app arranca y su motor busca, reproduce y descarga.
+      - name: Compilar para el simulador
+        working-directory: ios/src-tauri
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+        run: |
+          export SDKROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          cargo build --release --lib --target aarch64-apple-ios-sim --features tauri/custom-protocol
+          cp target/aarch64-apple-ios-sim/release/libantitube_ios_lib.a gen/apple/Externals/arm64/release/libapp.a
+          cd gen/apple
+          project="$(ls -d *.xcodeproj | head -1)"
+          scheme="$(xcodebuild -list -json -project "$project" | python3 -c 'import json,sys; s=json.load(sys.stdin)["project"]["schemes"]; print(next(x for x in s if x.endswith("_iOS")))')"
+          xcodebuild build -project "$project" -scheme "$scheme" -configuration release \
+            -sdk iphonesimulator -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath "$RUNNER_TEMP/sim" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/sim-build.log" 2>&1 || { tail -80 "$RUNNER_TEMP/sim-build.log"; exit 1; }
+          ls -d "$RUNNER_TEMP"/sim/Build/Products/*/AntiTube.app
+
+      - name: Probar en el simulador
+        run: ios/ci/simulator-test.sh "$(ls -d "$RUNNER_TEMP"/sim/Build/Products/*/AntiTube.app | head -1)" sim-out
+
+      - name: Subir capturas del simulador
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AntiTube-iOS-simulador
+          path: sim-out
+          if-no-files-found: ignore
+
       - name: Preparar notas
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: |
           {
             echo "## AntiTube para iPhone"
             echo
-            echo "El .ipa **no está firmado**: instálalo con AltStore o Sideloadly, que lo firman con tu Apple ID."
+            echo "App independiente: busca, escucha y descarga sin necesidad del PC."
+            echo
+            echo "El .ipa **no está firmado**: instálalo con Sideloadly o AltStore, que lo firman con tu Apple ID."
             echo
             echo "1. Instala \`${{ steps.ipa.outputs.name }}\` con Sideloadly (PC con iTunes) o AltStore."
             echo "2. En el iPhone: Ajustes › General › VPN y gestión de dispositivos › confía en tu Apple ID."
-            echo "3. En AntiTube del PC (versión con «Conectar el iPhone»): Ajustes › Conectar el iPhone › activa la opción."
-            echo "4. Abre AntiTube en el iPhone y escribe la dirección y el PIN que salen en el PC. Los dos deben estar en la misma Wi-Fi."
+            echo "3. La música descargada está en la app Archivos › En mi iPhone › AntiTube."
             echo
             echo "Con un Apple ID gratuito la app caduca a los 7 días: AltStore la renueva sola; con Sideloadly, vuelve a instalarla."
             echo

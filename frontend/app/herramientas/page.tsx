@@ -7,7 +7,7 @@ import { isDesktop, isMobileApp } from "../runtime";
 import AppSettings from "./AppSettings";
 import Appearance from "./Appearance";
 import DownloadFolder from "./DownloadFolder";
-import { MobileServer, RemoteAccess } from "./RemoteAccess";
+import MobileInfo from "./MobileInfo";
 
 export default function ToolsPage() {
   const [mobile, setMobile] = useState(false);
@@ -18,7 +18,7 @@ export default function ToolsPage() {
       <div className="view-head"><div><p className="kicker">// sistema</p><h1>Ajustes</h1></div></div>
       {isDesktop && mobile
         ? <>
-            <MobileServer />
+            <MobileInfo />
             <Appearance />
           </>
         : isDesktop
@@ -27,7 +27,6 @@ export default function ToolsPage() {
             <Appearance />
             <AppSettings />
             <DownloadFolder />
-            <RemoteAccess />
             <SetupPanel compact />
           </>
         : <div className="notice">Esta página solo está disponible en la versión de escritorio.</div>}

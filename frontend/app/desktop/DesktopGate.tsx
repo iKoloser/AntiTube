@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { AppUpdateBanner } from "./AppUpdate";
 import BootLogo from "./BootLogo";
-import { apiUrl } from "../runtime";
+import { apiUrl, isMobileApp } from "../runtime";
 import SetupPanel, { type SetupStatus, type SetupStep } from "./SetupPanel";
 
 const readyKey = "antitube-desktop-ready";
@@ -41,6 +41,11 @@ export default function DesktopGate({ children }: Readonly<{ children: React.Rea
   const [engine, setEngine] = useState<SetupStep["status"]>("checking");
   const [tools, setTools] = useState<SetupStep["status"]>("pending");
   const [detail, setDetail] = useState("Arrancando…");
+
+  // App de iPhone: el motor va dentro de la propia página (YouTube.js y compañía).
+  useEffect(() => {
+    if (isMobileApp()) void import("../mobile/engine").then((engine) => engine.startEngine()).catch(() => undefined);
+  }, []);
 
   // Al navegar entre páginas no repetimos el arranque si ya se completó en esta sesión.
   useEffect(() => {
