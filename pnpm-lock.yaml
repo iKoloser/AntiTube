@@ -81,6 +81,9 @@ importers:
       tailwindcss:
         specifier: ^4.3.5
         version: 4.3.5
+      youtubei.js:
+        specifier: 18.3.0
+        version: 18.3.0
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -94,6 +97,12 @@ importers:
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
+
+  ios:
+    devDependencies:
+      '@tauri-apps/cli':
+        specifier: ^2.9.0
+        version: 2.12.6
 
 packages:
 

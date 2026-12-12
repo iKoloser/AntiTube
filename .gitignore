@@ -25,3 +25,8 @@ frontend/out/
 desktop/src-tauri/resources/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
+
+# App de iPhone (gen/apple lo crea `tauri ios init` en el workflow)
+ios/src-tauri/target/
+ios/src-tauri/gen/
+ios/src-tauri/Cargo.lock

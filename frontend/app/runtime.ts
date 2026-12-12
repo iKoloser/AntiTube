@@ -6,10 +6,19 @@
  */
 
 declare global {
-  interface Window { __ANTITUBE_API_URL__?: string }
+  interface Window { __ANTITUBE_API_URL__?: string; __ANTITUBE_MOBILE__?: boolean }
 }
 
 export const isDesktop = process.env.NEXT_PUBLIC_ANTITUBE_DESKTOP === "1";
+
+/**
+ * App de iPhone: la misma interfaz, con el motor dentro de la propia app
+ * (frontend/app/mobile). La app de iOS define `window.__ANTITUBE_MOBILE__` al arrancar.
+ * Léelo solo en efectos o eventos (no durante el render: rompería la hidratación).
+ */
+export function isMobileApp(): boolean {
+  return typeof window !== "undefined" && window.__ANTITUBE_MOBILE__ === true;
+}
 
 export function apiUrl(): string {
   if (typeof window !== "undefined" && window.__ANTITUBE_API_URL__) return window.__ANTITUBE_API_URL__;

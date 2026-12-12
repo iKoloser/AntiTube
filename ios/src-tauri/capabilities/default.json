@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "default",
+  "description": "La interfaz usa IPC para el motor de la app (peticiones, descargas y archivos).",
+  "windows": ["main"],
+  "permissions": ["core:default", "opener:default"]
+}

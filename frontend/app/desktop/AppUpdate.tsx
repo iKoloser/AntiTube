@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { apiUrl, installUpdate, isDesktop } from "../runtime";
+import { apiUrl, installUpdate, isDesktop, isMobileApp } from "../runtime";
 
 export type AppUpdateStatus = {
   current: string;
@@ -49,7 +49,8 @@ export function useAppUpdate(autoCheck: boolean) {
   }, []);
 
   useEffect(() => {
-    if (!isDesktop) return;
+    // En el iPhone las actualizaciones del PC no se instalan desde aquí.
+    if (!isDesktop || isMobileApp()) return;
     void (async () => {
       try {
         const data = await call("/api/app/update");
