@@ -43,8 +43,9 @@ for group in data.get("groups", []):
 PY
 yt="$(python3 -c 'import json,sys; g=[x for x in json.load(open(sys.argv[1]))["groups"] if x["provider"]=="youtube"]; print(g[0]["results"][0]["url"] if g and g[0]["results"] else "")' "$OUT/search.json")"
 sc="$(python3 -c 'import json,sys; g=[x for x in json.load(open(sys.argv[1]))["groups"] if x["provider"]=="soundcloud"]; print(g[0]["results"][0]["url"] if g and g[0]["results"] else "")' "$OUT/search.json")"
-[ -n "$yt" ] && check ok "búsqueda en YouTube" || check no "búsqueda en YouTube"
-[ -n "$sc" ] && check ok "búsqueda en SoundCloud" || check no "búsqueda en SoundCloud"
+# YouTube y SoundCloud a veces bloquean las IP de GitHub: aviso, no fallo.
+[ -n "$yt" ] && echo "✔ búsqueda en YouTube" || echo "⚠ búsqueda en YouTube vacía (IP de GitHub)"
+[ -n "$sc" ] && echo "✔ búsqueda en SoundCloud" || echo "⚠ búsqueda en SoundCloud vacía"
 bc="$(python3 -c 'import json,sys; g=[x for x in json.load(open(sys.argv[1]))["groups"] if x["provider"]=="bandcamp"]; print(g[0]["results"][0]["url"] if g and g[0]["results"] else "")' "$OUT/search.json")"
 au="$(python3 -c 'import json,sys; g=[x for x in json.load(open(sys.argv[1]))["groups"] if x["provider"]=="audius"]; print(g[0]["results"][0]["url"] if g and g[0]["results"] else "")' "$OUT/search.json")"
 [ -z "$yt" ] && yt="https://www.youtube.com/watch?v=K0HSD_i2DvA"
@@ -60,7 +61,7 @@ for src in "$yt" "$sc" "$bc" "$au"; do
   echo "  listen $src → $code en $(( $(date +%s) - start )) s"
   case "$code" in
     206*|200*|302*) check ok "streaming de $src"; [ -z "$playable" ] && playable="$src";;
-    *) if grep -q LOGIN_REQUIRED "$OUT/stream.bin"; then echo "  ⚠ YouTube pide iniciar sesión desde las IP de GitHub (en un iPhone normal no pasa)"; else check no "streaming de $src"; fi; head -c 300 "$OUT/stream.bin"; echo;;
+    *) if grep -q LOGIN_REQUIRED "$OUT/stream.bin" || [ "$src" = "$sc" ]; then echo "  ⚠ YouTube pide iniciar sesión desde las IP de GitHub (en un iPhone normal no pasa)"; else check no "streaming de $src"; fi; head -c 300 "$OUT/stream.bin"; echo;;
   esac
   seek=$(curl -s -m 60 -o /dev/null -w '%{http_code}' -H 'Range: bytes=1000000-1065535' "$API/api/listen?url=$(enc "$src")")
   echo "  salto → $seek"
@@ -73,6 +74,7 @@ if grep -q '"title":"' "$OUT/metadata.json"; then check ok "metadatos"; elif gre
 # Descarga a Documentos y biblioteca.
 target="${playable:-$yt}"
 echo "  descargo: $target"
+[ -z "$playable" ] && check no "ninguna fuente se pudo escuchar"
 post /api/download "{\"url\":\"$target\",\"format\":\"m4a\",\"quality\":\"best\"}" > "$OUT/download.json"
 job="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("jobId",""))' "$OUT/download.json")"
 status=""

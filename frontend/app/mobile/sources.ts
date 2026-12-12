@@ -42,7 +42,8 @@ export type Metadata = {
   audio: { m4a: { kbps: number | null } | null; opus: { kbps: number | null } | null; lossless: { codec: string } | null; best: { codec: string; kbps: number | null } | null } | null;
 };
 
-const browserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+// Navegador de escritorio: con uno de móvil, SoundCloud redirige a su web móvil (sin client_id).
+const browserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 export const maxPlaylistItems = 50;
 
 export function hash(text: string): string {
