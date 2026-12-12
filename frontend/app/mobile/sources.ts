@@ -254,12 +254,17 @@ function scDuration(track: ScTrack): number | null {
   return typeof value === "number" ? Math.round(value / 1000) : null;
 }
 
-/** Para iPhone: progresivo (MP3/AAC, se guarda tal cual) antes que HLS. */
+/**
+ * Para iPhone: MP3 progresivo primero (un archivo entero, se guarda tal cual).
+ * El AAC «progresivo» de SoundCloud a veces es solo el principio de un MP4
+ * fragmentado (unos KB), así que va detrás; HLS, al final.
+ */
 function scRank(item: ScTranscoding): number {
-  const preset = item.preset ?? "";
   const mime = item.format?.mime_type ?? "";
-  const kbps = Number(/(\d+)k/.exec(preset)?.[1]) || (/aac|mp4/.test(mime) ? (item.quality === "hq" ? 256 : 160) : /mpeg/.test(mime) ? 128 : /opus|ogg/.test(mime) ? 32 : 0);
-  return (item.format?.protocol === "progressive" ? 100_000 : 0) + kbps;
+  const progressive = item.format?.protocol === "progressive";
+  if (progressive && /mpeg/.test(mime)) return 3;
+  if (progressive) return 2;
+  return /mpeg/.test(mime) ? 1 : 0;
 }
 
 function isSoundCloud(url: string): boolean {

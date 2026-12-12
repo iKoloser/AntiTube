@@ -86,6 +86,8 @@ for i in $(seq 1 60); do
 done
 python3 -c 'import json,sys; j=json.load(open(sys.argv[1])); print("  descarga:", j.get("status"), (j.get("result") or j.get("error") or {}).get("message"))' "$OUT/job.json"
 [ "$status" = completed ] && check ok "descarga" || check no "descarga"
+size="$(python3 -c 'import json,sys; t=json.load(open(sys.argv[1]))["tracks"]; print(t[0]["size"] if t else 0)' <(curl -s "$API/api/library"))"
+[ "${size:-0}" -gt 500000 ] && check ok "archivo completo ($size bytes)" || check no "archivo demasiado pequeño ($size bytes)"
 
 curl -s "$API/api/library" > "$OUT/library.json"
 python3 -c 'import json,sys; t=json.load(open(sys.argv[1]))["tracks"]; print("  biblioteca:", [(x["filename"], x["size"]) for x in t])' "$OUT/library.json"
