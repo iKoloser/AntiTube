@@ -60,12 +60,19 @@ async function search(ctx: Ctx): Promise<Reply> {
   const providers = requested.filter((value): value is Provider => typeof value === "string" && value in searchProviders);
   const limit = Math.min(30, Math.max(1, Number(ctx.body.limit) || 12));
   if (!query || providers.length === 0) return fail(400, "Escribe qué quieres buscar.", "Búsqueda vacía");
-  const settled = await Promise.allSettled(providers.map((provider) => searchProviders[provider].search(query, limit)));
+  const timings: number[] = [];
+  const settled = await Promise.allSettled(providers.map(async (provider, index) => {
+    const started = Date.now();
+    try { return await searchProviders[provider].search(query, limit); } finally { timings[index] = Date.now() - started; }
+  }));
   const groups = settled.map((result, index) => ({
     provider: providers[index],
     label: searchProviders[providers[index]].label,
     results: result.status === "fulfilled" ? result.value : [],
-    error: result.status === "rejected" ? "No se pudo buscar en esta plataforma ahora mismo." : null
+    error: result.status === "rejected" ? "No se pudo buscar en esta plataforma ahora mismo." : null,
+    // Para diagnosticar (la interfaz no lo usa).
+    detail: result.status === "rejected" ? String(result.reason instanceof Error ? result.reason.message : result.reason).slice(0, 300) : null,
+    ms: timings[index] ?? null
   }));
   return json(200, { query, groups });
 }
@@ -217,7 +224,7 @@ async function route(ctx: Ctx): Promise<Reply> {
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   const is = (verb: string, route: string) => method === verb && path === route;
 
-  if (is("GET", "/api/health")) return json(200, { status: "ok", service: "antitube-ios", desktop: true, mobile: true });
+  if (is("GET", "/api/health")) return json(200, { status: "ok", service: "antitube-ios", desktop: true, mobile: true, pageMs: Math.round(performance.now()) });
   if (is("GET", "/api/auth/session")) return json(200, { authenticated: true });
   if (is("GET", "/api/setup/status")) return json(200, { running: false, ready: true, steps: [], tools: {} });
   if (is("POST", "/api/search")) return search(ctx);

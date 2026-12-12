@@ -18,9 +18,12 @@ xcrun simctl install "$udid" "$APP"
 xcrun simctl launch "$udid" com.ikoloser.antitube
 
 # El motor responde cuando la página ha cargado y el motor JS escucha.
-for i in $(seq 1 60); do
-  curl -sf "$API/api/health" > "$OUT/health.json" && break
-  sleep 2
+launched=$(date +%s)
+for i in $(seq 1 40); do
+  code=$(curl -s -m 15 -o "$OUT/health.json" -w '%{http_code}' "$API/api/health")
+  echo "  health intento $i (+$(( $(date +%s) - launched )) s) → $code"
+  [ "$code" = 200 ] && break
+  sleep 3
 done
 cat "$OUT/health.json"; echo
 grep -q '"mobile":true' "$OUT/health.json" && check ok "motor en línea" || check no "motor en línea"
@@ -34,7 +37,7 @@ python3 - "$OUT/search.json" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))
 for group in data.get("groups", []):
-    print(f'  {group["provider"]}: {len(group["results"])} resultados {group.get("error") or ""}')
+    print(f'  {group["provider"]}: {len(group["results"])} resultados en {group.get("ms")} ms {group.get("detail") or ""}')
     for r in group["results"][:2]:
         print(f'    - {r["title"]} · {r.get("uploader")} · {r["url"]}')
 PY
@@ -42,27 +45,35 @@ yt="$(python3 -c 'import json,sys; g=[x for x in json.load(open(sys.argv[1]))["g
 sc="$(python3 -c 'import json,sys; g=[x for x in json.load(open(sys.argv[1]))["groups"] if x["provider"]=="soundcloud"]; print(g[0]["results"][0]["url"] if g and g[0]["results"] else "")' "$OUT/search.json")"
 [ -n "$yt" ] && check ok "búsqueda en YouTube" || check no "búsqueda en YouTube"
 [ -n "$sc" ] && check ok "búsqueda en SoundCloud" || check no "búsqueda en SoundCloud"
+bc="$(python3 -c 'import json,sys; g=[x for x in json.load(open(sys.argv[1]))["groups"] if x["provider"]=="bandcamp"]; print(g[0]["results"][0]["url"] if g and g[0]["results"] else "")' "$OUT/search.json")"
+au="$(python3 -c 'import json,sys; g=[x for x in json.load(open(sys.argv[1]))["groups"] if x["provider"]=="audius"]; print(g[0]["results"][0]["url"] if g and g[0]["results"] else "")' "$OUT/search.json")"
 [ -z "$yt" ] && yt="https://www.youtube.com/watch?v=K0HSD_i2DvA"
 
 enc() { python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
 
 # Streaming: primeros bytes con rango y un salto al medio.
-for src in "$yt" "$sc"; do
+playable=""
+for src in "$yt" "$sc" "$bc" "$au"; do
   [ -z "$src" ] && continue
   start=$(date +%s)
   code=$(curl -s -m 120 -o "$OUT/stream.bin" -w '%{http_code} %{content_type} %{size_download}' -H 'Range: bytes=0-65535' "$API/api/listen?url=$(enc "$src")")
   echo "  listen $src → $code en $(( $(date +%s) - start )) s"
-  case "$code" in 206*|200*|302*) check ok "streaming de $src";; *) check no "streaming de $src"; head -c 300 "$OUT/stream.bin"; echo;; esac
+  case "$code" in
+    206*|200*|302*) check ok "streaming de $src"; [ -z "$playable" ] && playable="$src";;
+    *) if grep -q LOGIN_REQUIRED "$OUT/stream.bin"; then echo "  ⚠ YouTube pide iniciar sesión desde las IP de GitHub (en un iPhone normal no pasa)"; else check no "streaming de $src"; fi; head -c 300 "$OUT/stream.bin"; echo;;
+  esac
   seek=$(curl -s -m 60 -o /dev/null -w '%{http_code}' -H 'Range: bytes=1000000-1065535' "$API/api/listen?url=$(enc "$src")")
   echo "  salto → $seek"
 done
 
 post /api/metadata "{\"url\":\"$yt\",\"playlist\":false}" > "$OUT/metadata.json"
 python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print("  metadata:", m.get("metadata",{}).get("title"), m.get("metadata",{}).get("audio"), m.get("message"))' "$OUT/metadata.json"
-grep -q '"title"' "$OUT/metadata.json" && check ok "metadatos" || check no "metadatos"
+if grep -q '"title":"' "$OUT/metadata.json"; then check ok "metadatos"; elif grep -q LOGIN_REQUIRED "$OUT/metadata.json"; then echo "  ⚠ metadatos de YouTube bloqueados en GitHub"; else check no "metadatos"; fi
 
 # Descarga a Documentos y biblioteca.
-post /api/download "{\"url\":\"$yt\",\"format\":\"m4a\",\"quality\":\"best\"}" > "$OUT/download.json"
+target="${playable:-$yt}"
+echo "  descargo: $target"
+post /api/download "{\"url\":\"$target\",\"format\":\"m4a\",\"quality\":\"best\"}" > "$OUT/download.json"
 job="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("jobId",""))' "$OUT/download.json")"
 status=""
 for i in $(seq 1 60); do
@@ -72,7 +83,7 @@ for i in $(seq 1 60); do
   sleep 2
 done
 python3 -c 'import json,sys; j=json.load(open(sys.argv[1])); print("  descarga:", j.get("status"), (j.get("result") or j.get("error") or {}).get("message"))' "$OUT/job.json"
-[ "$status" = completed ] && check ok "descarga M4A" || check no "descarga M4A"
+[ "$status" = completed ] && check ok "descarga" || check no "descarga"
 
 curl -s "$API/api/library" > "$OUT/library.json"
 python3 -c 'import json,sys; t=json.load(open(sys.argv[1]))["tracks"]; print("  biblioteca:", [(x["filename"], x["size"]) for x in t])' "$OUT/library.json"
@@ -89,7 +100,14 @@ fi
 xcrun simctl openurl "$udid" "tauri://localhost/reproductor/" > /dev/null 2>&1 || true
 sleep 4
 xcrun simctl io "$udid" screenshot "$OUT/02-ahora.png" > /dev/null 2>&1
-xcrun simctl spawn "$udid" log show --last 5m --predicate 'process == "AntiTube"' --style compact 2>/dev/null | tail -200 > "$OUT/app.log" || true
+# Capturas en el registro (reducidas, en base64) para poder verlas sin descargar artefactos.
+for shot in "$OUT"/*.png; do
+  [ -f "$shot" ] || continue
+  sips -s format jpeg -s formatOptions 60 -Z 900 "$shot" --out "$shot.jpg" > /dev/null 2>&1 || continue
+  echo "BEGIN-SHOT $(basename "$shot")"
+  base64 -i "$shot.jpg" | fold -w 4000
+  echo "END-SHOT"
+done
 
 echo
 echo "Fallos: $fails"
