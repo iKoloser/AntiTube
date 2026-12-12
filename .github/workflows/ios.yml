@@ -104,6 +104,7 @@ jobs:
             -archivePath "$RUNNER_TEMP/AntiTube.xcarchive" \
             ARCHS=arm64 \
             ONLY_ACTIVE_ARCH=YES \
+            OTHER_LDFLAGS='$(inherited) -framework AVFoundation' \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -147,7 +148,7 @@ jobs:
           scheme="$(xcodebuild -list -json -project "$project" | python3 -c 'import json,sys; s=json.load(sys.stdin)["project"]["schemes"]; print(next(x for x in s if x.endswith("_iOS")))')"
           xcodebuild build -project "$project" -scheme "$scheme" -configuration release \
             -sdk iphonesimulator -destination "generic/platform=iOS Simulator" \
-            -derivedDataPath "$RUNNER_TEMP/sim" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/sim-build.log" 2>&1 || { tail -80 "$RUNNER_TEMP/sim-build.log"; exit 1; }
+            -derivedDataPath "$RUNNER_TEMP/sim" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES OTHER_LDFLAGS='$(inherited) -framework AVFoundation' CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/sim-build.log" 2>&1 || { tail -80 "$RUNNER_TEMP/sim-build.log"; exit 1; }
           ls -d "$RUNNER_TEMP"/sim/Build/Products/*/AntiTube.app
 
       - name: Probar en el simulador
